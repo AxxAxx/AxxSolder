@@ -11,7 +11,10 @@ extern ADC_HandleTypeDef hadc2;
 #define FIXED_MEASURE_DUTY       (PID_MAX_OUTPUT / 2)   /* short pulse for current sense */
 
 /* RAW ADC from current measurement */
-uint16_t adc2_dma_buffer[2]; // [0] = channel 2, [1] = channel 10
+/* ADC2 sequence (see MX_ADC2_Init): [0] = channel 10 (heater current),
+ * [1..3] = channel 2 (I_LEAK) sampled three times back to back. */
+#define ADC2_SEQ_LEN   4
+uint16_t adc2_dma_buffer[ADC2_SEQ_LEN];
 volatile uint16_t current_raw = 0;
 uint16_t current_leak = 0;
 
@@ -139,7 +142,7 @@ void heater_isr_pwm_ch1_pulse_finished(void) {
 			//HAL_GPIO_WritePin(USR_1_GPIO_Port, USR_1_Pin, GPIO_PIN_SET);
 			current_measurement_requested = 0;
 
-			if (HAL_ADC_Start_DMA(&hadc2, (uint32_t*)adc2_dma_buffer, 2) != HAL_OK){
+			if (HAL_ADC_Start_DMA(&hadc2, (uint32_t*)adc2_dma_buffer, ADC2_SEQ_LEN) != HAL_OK){
 				/* No completion will come: end the measurement and restore
 				 * regular duty unless the TC window is open. */
 				current_measurement_done = 1;
@@ -156,8 +159,13 @@ void heater_isr_current_complete(void) {
 	{
 		current_measurement_done = 1;
 
-		current_leak = adc2_dma_buffer[0];  // channel 2
-		current_raw  = adc2_dma_buffer[1];  // channel 10
+		current_raw  = adc2_dma_buffer[0];  // channel 10
+		/* Lowest of the three leak samples: this is the value the AWD1
+		 * 3-sample filter effectively compares against its threshold. */
+		uint16_t leak = adc2_dma_buffer[1];
+		if (adc2_dma_buffer[2] < leak) leak = adc2_dma_buffer[2];
+		if (adc2_dma_buffer[3] < leak) leak = adc2_dma_buffer[3];
+		current_leak = leak;
 
 		sensor_values.leak_current = current_leak;
 
